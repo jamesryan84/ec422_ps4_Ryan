@@ -1,7 +1,7 @@
 ---
 title: "Problem Set 4"
 author: "James Ryan"
-date: today
+date: 12/11/2026
 format:
   html:
     toc: true
@@ -11,7 +11,7 @@ execute:
   message: false
 ---
 
-**GitHub repo:** [Insert your GitHub repository URL here]
+**GitHub repo:** <https://github.com/jamesryan84/ec422_ps4_Ryan>
 
 ```{r}
 library(tidyverse)
@@ -412,4 +412,4 @@ The Diebold-Mariano test produces a p-value of 0.000443, which is below both the
 
 ## Reflection
 
-<!-- Add your own 4–6 sentence reflection here. -->
+I learned throughout this problem set that more complicated forecast models do not always produce more accurate forecasts. Overfitting seemed to be a very common problem as additional lags require additional estimate which can lead to estimate error. Shrinkage, equal weight forecasts and factor models are try to reduce this by limiting the complexity of the models and hopefully stopping some of the overfitting so the models perform better out of sample. However, the equal weights also had correlated forecast errors, meaning the accuracy was not highly improved. I thought the factor models were the most interesting and intuitive as it makes sense that much of the data would move together. Overall, it is a balance between reducing estimation error and approximation error. 
