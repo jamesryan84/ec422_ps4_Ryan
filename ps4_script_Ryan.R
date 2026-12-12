@@ -140,6 +140,148 @@ Diebold Mariano Test showed that the ARiMA is significantly
 more accurate than the ETS, meaning giving equal weight 
 to the ETS just reduces accuracy.
 
+## 4.1: The Data
 
+qd_raw <- read_csv("data/fredqd_2026-09.csv", show_col_types = FALSE) |>
+  slice(-(1:2))
+
+growth <- function(x) 100 * difference(log(x))
+
+qd <- qd_raw |>
+  mutate(date = as.Date(sasdate, "%m/%d/%Y")) |>
+  transmute(date,
+            gdp    = growth(GDPC1),     # real GDP
+            cons   = growth(PCECC96),   # real consumption
+            inv    = growth(GPDIC1),    # real investment
+            emp    = growth(PAYEMS),    # payroll employment
+            infl   = growth(GDPCTPI),   # GDP price index
+            unrate = difference(UNRATE),     # unemployment rate
+            ffr    = difference(FEDFUNDS),   # federal funds rate
+            gs10   = difference(GS10)) |>    # 10-year Treasury yield
+  filter(date >= as.Date("1960-03-01"), date <= as.Date("2019-12-01"))
+
+y <- qd |> select(-date) |> as.matrix()
+
+nrow(y)
+head(y)
+
+N <- nrow(y)
+origins <- 120:(N - 1)
+actual <- y[121:N, ]
+
+The expanding TS-CV will produce 120 one quarter ahead
+forecasts. The first forecast is for 1990 Q1 and the 
+last forecast is for 2019 Q4. 
+
+
+## 4.2: OlS VARs
+
+var_ols_fc <- function(z, p) {
+  e <- embed(z, p + 1)            # columns: y_t, then its lags 1 to p
+  M <- ncol(z)                    # number of variables
+  B <- coef(lm(e[, 1:M] ~ e[, -(1:M)]))
+  x <- c(1, t(z[nrow(z):(nrow(z) - p + 1), ]))   # constant, latest p lags
+  x %*% B
+}
+
+fc_var1 <- NULL
+fc_var4 <- NULL
+for (T in origins) {
+  fc_var1 <- rbind(fc_var1, var_ols_fc(y[1:T, ], 1))
+  fc_var4 <- rbind(fc_var4, var_ols_fc(y[1:T, ], 4))
+}
+
+rmse_by_var <- function(f) sqrt(colMeans((actual - f)^2))
+
+rmse_by_var(fc_var1)
+rmse_by_var(fc_var4)
+
+The VAR(1) forecasts more accuractely than the VAR(4)
+for seven of the eight variables. The VAR(4) only outperforms
+the VAR(1) for inflation. The smaller VAR(1) forecasts
+better as it sacrifices flexibility for lower estimate variance
+which results in better out-of-sample performance. The VAR(4)
+also has more parameters to estimate which can lead to overfitting 
+and worse out-of-sample performance.
+
+## 4.3: A BVAR
+
+bvar_cv <- function(lambda) {
+  pr <- bv_priors(hyper = "lambda",
+                  mn = bv_mn(lambda = bv_lambda(mode = lambda, sd = 0.4,
+                                                min = 0.999 * lambda,
+                                                max = 1.001 * lambda),
+                             b = 0))
+  fc <- NULL
   
+  p <- progressr::progressor(steps = length(origins)) # ADD THIS
+  
+  for (T in origins) {
+    fit_T <- bvar(y[1:T, ], lags = 4, priors = pr,
+                  n_draw = 2000, n_burn = 1000, verbose = TRUE)
+    x <- c(1, t(y[T:(T - 3), ]))         # constant and 4 lags of each variable
+    fc <- rbind(fc, x %*% coef(fit_T))   # forecast of y_{T+1}
+  }
+  fc
+}
+
+set.seed(422)
+system.time(fc_bvar_03 <- bvar_cv(0.3))
+saveRDS(fc_bvar_03, "results/fc_bvar_03.rds")
+
+set.seed(422)
+system.time(fc_bvar_005 <- bvar_cv(0.05))
+
+var_results <- tibble(
+  Variable = colnames(y),
+  `VAR(1)` = rmse_by_var(fc_var1),
+  `VAR(4)` = rmse_by_var(fc_var4),
+  `BVAR(4), lambda = 0.3` = rmse_by_var(fc_bvar_03),
+  `BVAR(4), lambda = 0.05` = rmse_by_var(fc_bvar_005)
 )
+
+saveRDS(var_results, "results/var_results.rds")
+
+var_results |> knitr::kable(digits = 3)
+
+The BVAR(4) with lambda = 0.3 outperforms the OLS VAR(4)
+for all eight variables. The BVAR shrinks the coefficients towards zero
+reducing estimate error and the risk of overfitting which
+improves accuracy.
+
+The BVAR(4) with λ = 0.3 outperforms the VAR(1) for three of the eight variables: investment, inflation, and the 10-year Treasury yield. 
+The VAR(1) performs better for the remaining five variables. 
+This suggests that including additional lags with shrinkage can improve forecasts for some variables, 
+but the smaller VAR(1) remains competitive.
+
+Reducing λ to 0.05 worsens forecasting accuracy for seven of the eight variables compared to λ = 0.3, 
+with the federal funds rate being the only exception. 
+This suggests that excessive shrinkage can introduce too much bias by shrinking useful coefficients too close to zero.
+Moderate shrinkage appears to provide a better balance between bias and variance for most variables.
+
+No. If we use these results to select the best forecasting model, we are using the same sample for both model selection and model evaluation. 
+This introduces model selection bias, 
+meaning the winning models RMSE may be overly optimistic because it was selected partly based on its performance in this particular sample. 
+A separate, untouched test sample would provide a fairer estimate of its future forecasting accuracy.
+
+e_var4 <- actual[, "gdp"] - fc_var4[, 1]
+e_bvar <- actual[, "gdp"] - fc_bvar_03[, 1]
+
+forecast::dm.test(e_var4, e_bvar, h = 1, power = 2)
+
+Since the p-value is below 0.05 we reject the null
+hypothesis of equal forecasting accuracy at the 5% 
+significance level. Therefore the BVAR(4) forecasts
+GDP growth more accurately than the OLS VAR(4)
+
+e_var4_ffr <- actual[, "ffr"] - fc_var4[, 7]
+e_bvar_ffr <- actual[, "ffr"] - fc_bvar_03[, 7]
+
+forecast::dm.test(e_var4_ffr, e_bvar_ffr, h = 1, power = 2)
+
+For federal funds rate, the p-value is below .05 suggesting
+the BVAR(4) forecasts the federal funds rate more
+accurately than the OLs(4) for this variable. The results 
+strenghten these findings by showing that shrinkage improves forecasting accuracy
+as it reduces overfitting. 
+
