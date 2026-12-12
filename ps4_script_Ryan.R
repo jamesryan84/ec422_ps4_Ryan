@@ -125,3 +125,21 @@ liquor_combo_fc <- liquor_cv_fit |>
 liquor_combo_fc |>
   accuracy(liquor, measures = list(RMSE = RMSE, MAE = MAE))
 
+The equal weight performs better than the ETS and SNAIVe
+but worse than the ARIMA according to the RMSE and MAE.
+This might be because it gives equal weight to the 
+less accurate ETS. 
+
+cor(liquor_errs$arima, liquor_errs$ets)
+
+The correlation is .8783 indicating a strong positive
+correlation meaning the two models
+make similar errors and therefore the combination 
+of the two models is not very helpful. Also the 
+Diebold Mariano Test showed that the ARiMA is significantly
+more accurate than the ETS, meaning giving equal weight 
+to the ETS just reduces accuracy.
+
+
+  
+)
